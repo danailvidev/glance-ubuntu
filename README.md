@@ -2,6 +2,8 @@
 
 Unlock your GNOME desktop with a webcam and a slight head turn. Glance runs locally in Rust, starts after you sign in, and remembers your enrollment across sessions. It never stores or types your Ubuntu password, changes PAM, or replaces the first login after boot.
 
+[Jonathan Zhou (@jonnyoo)](https://github.com/jonnyoo) created the original [Glance for macOS](https://github.com/jonnyoo/glance), which inspired this independent Ubuntu implementation.
+
 > [!WARNING]
 > This is an experimental convenience feature. A head turn is not reliable proof of liveness. A moving photo, video replay, lookalike or injected camera feed could unlock your desktop. Keep face unlock disabled on sensitive devices.
 
