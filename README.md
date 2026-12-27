@@ -1,0 +1,54 @@
+# Glance for Ubuntu
+
+Unlock your GNOME desktop with a webcam and a slight head turn. Glance runs locally in Rust, starts after you sign in, and remembers your enrollment across sessions. It never stores or types your Ubuntu password, changes PAM, or replaces the first login after boot.
+
+> [!WARNING]
+> This is an experimental convenience feature. A head turn is not reliable proof of liveness. A moving photo, video replay, lookalike or injected camera feed could unlock your desktop. Keep face unlock disabled on sensitive devices.
+
+## Requirements
+
+- Tested on Ubuntu 26.04 LTS (x86-64), GNOME on Wayland, with systemd and GNOME Keyring.
+- A V4L2 color webcam that supports MJPEG at 640 × 480 and 30 fps.
+- Recent stable Rust and Cargo, a C++ compiler, libclang 21, Git, curl, `apt-get` and `dpkg-deb`. The build scripts use Ubuntu-specific package names and library paths.
+
+## Install
+
+```bash
+git clone https://github.com/danailvidev/glance-ubuntu.git
+cd glance-ubuntu
+ls -l /dev/v4l/by-path/
+```
+
+**Check the camera path before building.** The `DEVICE` constant in [src/vision.rs](src/vision.rs) points to the original test laptop's color camera. If your path differs, set it to the capture device for your webcam, preferably a stable `/dev/v4l/by-path/` link rather than a numbered `/dev/video*` device.
+
+Run the installer from an unlocked GNOME terminal as your regular user, without `sudo`:
+
+```bash
+bash setup.sh
+```
+
+The installer extracts Ubuntu's OpenCV libraries locally, downloads YuNet and SFace from [OpenCV Zoo](https://github.com/opencv/opencv_zoo), verifies their SHA-256 checksums, and builds and tests Glance. It installs the app under `~/.local` and enables the `glance.service` user unit. Run the same script again after updating the source or camera path.
+
+## First use
+
+1. Run `~/.local/bin/glance enroll` in an unlocked terminal, alone. Press Enter, look straight, then turn slightly when prompted. Enrollment refuses to replace an existing template. Until enrollment completes, the service waits without starting the camera.
+2. `glance doctor` verifies the installed template; `glance check` tests your face and motion without unlocking. Use the full path if `~/.local/bin` is not on PATH.
+3. Lock with Super+L, wait three seconds without input, then tap Space. Look straight and turn slightly as the camera activates. Any input after two seconds idle can trigger a scan. Try covering the lens first: the desktop should stay locked. If recognition fails, use your password.
+4. Log out and back in normally. Check `systemctl --user status glance` and `glance doctor`; repeat the lock test without re-enrolling.
+
+## Service controls
+
+- Logs: `journalctl --user -u glance -f`
+- Pause: `systemctl --user stop glance`; to remain off after login use `systemctl --user disable --now glance`.
+- Enable: `systemctl --user enable --now glance`. Crashes restart with backoff. The daemon never enrolls.
+- Dry run: stop the service first, then `glance watch`. Unlock with your password to inspect the result. `glance run` is the foreground equivalent of the normal service.
+
+## Storage and recovery
+
+Enrollment averages six consistent normalized SFace vectors, then verifies a head turn. Only a 128-float template encrypted with XChaCha20-Poly1305 is saved (`~/.local/share/glance/face.v1`, mode 0600). The random 256-bit key is stored separately through Secret Service in GNOME Keyring (`org.glance.Ubuntu`, account `face-v1`). Camera images are processed in memory. Apps running as your user may have access to unlocked keyring items. Keep the keyring password protected.
+
+Missing keys, invalid templates and mismatches never authorize unlock. If the keyring is locked, unlock it and restart the service. To deliberately forget your enrollment, stop the service, remove only that template and the matching Glance entry in Passwords and Keys, then run `glance enroll` and restart the service. Do not remove the whole keyring.
+
+## Development
+
+`bash build.sh test --release` runs offline unit tests. For the integration suite use `SAMPLES=/path/to/fixtures bash build.sh test --release -- --include-ignored` from an unlocked desktop. Provide `glance-a.jpg` and `glance-b.jpg` of one person and `glance-c.jpg` of another. The suite uses a temporary test credential and verifies recovery in a child process. It never requests a desktop unlock.

@@ -1,0 +1,22 @@
+[Unit]
+Description=Glance local GNOME face unlock
+PartOf=graphical-session.target
+After=dbus.socket
+StartLimitIntervalSec=120
+StartLimitBurst=8
+
+[Service]
+Type=exec
+ExecStart=%h/.local/bin/glance run
+Restart=on-failure
+RestartSec=5
+RestartSteps=4
+RestartMaxDelaySec=60
+NoNewPrivileges=yes
+UMask=0077
+LimitCORE=0
+RestrictAddressFamilies=AF_UNIX
+TimeoutStopSec=5
+
+[Install]
+WantedBy=graphical-session.target

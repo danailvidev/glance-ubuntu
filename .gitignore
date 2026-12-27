@@ -1,0 +1,9 @@
+.localcv/
+target/
+models/
+face.v1
+face.tmp-*
+.env
+*.key
+*.jpg
+*.png

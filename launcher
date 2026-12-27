@@ -1,0 +1,5 @@
+#!/bin/sh
+set -eu
+cd "$HOME/.local/lib/glance"
+export LD_LIBRARY_PATH="$PWD/lib" OPENBLAS_NUM_THREADS=1
+exec ./glance "$@"
