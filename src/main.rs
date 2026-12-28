@@ -17,14 +17,20 @@ use std::{io::IsTerminal, os::unix::fs::DirBuilderExt, thread::sleep, time::Dura
 fn can_enroll(mode: &str, exists: bool, locked: bool, interactive: bool) -> bool {
     mode == "enroll" && !exists && !locked && interactive
 }
+fn can_calibrate(mode: &str, exists: bool, locked: bool, interactive: bool) -> bool {
+    mode == "calibrate" && exists && !locked && interactive
+}
 fn main() -> Result<()> {
     ensure!(unsafe { libc::getuid() } != 0, "do not run as root");
     ensure!(unsafe { libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0) } == 0);
     let mode = std::env::args().nth(1).unwrap_or_default();
     let mode = mode.as_str();
     ensure!(
-        matches!(mode, "enroll" | "check" | "doctor" | "watch" | "run"),
-        "usage: glance enroll|check|doctor|watch|run"
+        matches!(
+            mode,
+            "enroll" | "calibrate" | "check" | "doctor" | "watch" | "run"
+        ),
+        "usage: glance enroll|calibrate|check|doctor|watch|run"
     );
     let home = std::env::var_os("HOME").context("no home")?;
     let dir = Path::new(&home).join(".local/share/glance");
@@ -37,8 +43,16 @@ fn main() -> Result<()> {
         desktop.idle()?;
         fs::metadata(vision::DEVICE)?;
         if path.try_exists()? {
-            vault::restore(&path, &entry)?;
-            println!("Enrollment verified")
+            let anchor = vault::restore(&path, &entry)?;
+            let extra = vault::angles(&path, &entry, &anchor)?;
+            println!(
+                "Enrollment verified: {}",
+                if extra.is_some() {
+                    "multi-angle"
+                } else {
+                    "original only"
+                }
+            )
         } else {
             println!("Not enrolled. Run glance enroll.")
         };
@@ -75,11 +89,41 @@ fn main() -> Result<()> {
         println!("Enrolled. Your service will detect the template automatically.");
         return Ok(());
     }
+    if mode == "calibrate" {
+        ensure!(
+            can_calibrate(
+                mode,
+                path.try_exists()?,
+                desktop.locked()?,
+                std::io::stdin().is_terminal()
+            ),
+            "Calibration needs an existing enrollment and an unlocked local terminal"
+        );
+        let anchor = vault::restore(&path, &entry)?;
+        println!("Keep only your face in view. First verify your original enrollment, then follow three pose prompts. Press Enter to start, Ctrl+C to cancel.");
+        let mut line = String::new();
+        ensure!(
+            std::io::stdin().read_line(&mut line)? > 0 && line.trim().is_empty(),
+            "Cancelled"
+        );
+        ensure!(!desktop.locked()?);
+        println!("Verification: look straight until prompted.");
+        engine.verify(&anchor, None, true)?;
+        let angles = engine.calibrate(&anchor, &desktop)?;
+        ensure!(!desktop.locked()?);
+        println!("Final check: look straight until prompted.");
+        engine.verify(&anchor, Some(&angles), true)?;
+        ensure!(!desktop.locked()?);
+        vault::save_angles(&path, &entry, &anchor, &angles)?;
+        println!("Calibration saved. Glance will use it on the next scan.");
+        return Ok(());
+    }
     if mode == "check" {
         ensure!(!desktop.locked()?);
         let face = vault::restore(&path, &entry)?;
-        println!("Look ahead, then turn slightly.");
-        engine.capture(Some(&face))?;
+        println!("Look straight at the camera. Wait for the turn prompt.");
+        let poses = vault::angles(&path, &entry, &face)?;
+        engine.verify(&face, poses.as_deref(), true)?;
         println!("Matched (no unlock)");
         return Ok(());
     }
@@ -102,10 +146,12 @@ fn main() -> Result<()> {
             continue;
         }
         let start = vision::now();
-        let ok = engine.capture(Some(&reference)).is_ok();
+        let poses = vault::angles(&path, &entry, &reference)?;
+        let ok = engine.verify(&reference, poses.as_deref(), false).is_ok();
         if ok {
             ensure!(
-                *vault::restore(&path, &entry)? == *reference,
+                *vault::restore(&path, &entry)? == *reference
+                    && vault::angles(&path, &entry, &reference)?.as_deref() == poses.as_deref(),
                 "enrollment changed"
             );
             desktop.finish(ok, start, mode == "watch")?;
@@ -114,6 +160,16 @@ fn main() -> Result<()> {
             println!("Scan failed; password still available")
         }
     }
+}
+#[test]
+fn calibration_is_explicit() {
+    assert!(can_calibrate("calibrate", true, false, true));
+    for mode in ["run", "watch", "enroll", "doctor", "check"] {
+        assert!(!can_calibrate(mode, true, false, true));
+    }
+    assert!(!can_calibrate("calibrate", false, false, true));
+    assert!(!can_calibrate("calibrate", true, true, true));
+    assert!(!can_calibrate("calibrate", true, false, false));
 }
 #[test]
 fn no_overwrite() {

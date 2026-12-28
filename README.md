@@ -38,6 +38,14 @@ The installer extracts Ubuntu's OpenCV libraries locally, downloads YuNet and SF
 3. Lock with Super+L, wait three seconds without input, then tap Space. Look straight and turn slightly as the camera activates. Any input after two seconds idle can trigger a scan. Try covering the lens first: the desktop should stay locked. If recognition fails, use your password.
 4. Log out and back in normally. Check `systemctl --user status glance` and `glance doctor`; repeat the lock test without re-enrolling.
 
+## Improve matching during head turns
+
+Run `glance calibrate` from an unlocked terminal after enrollment. It first verifies your original face and turn. Follow the prompts: look straight, turn slightly in either direction, then turn the other way. Keep both eyes visible. Each pose needs eight consistent samples at least 200 ms apart, all matching your original enrollment. Each stage has a 15-second limit. Complete a final live check to save the encrypted calibration. Ctrl+C cancels the capture.
+
+`glance doctor` reports `multi-angle` once saved. The service picks it up on the next scan. The original template stays intact. During verification the original and a pose-specific template can each satisfy the same identity threshold. Side templates are only used after the straight stage. Three consecutive straight and three consecutive turned matches are still required; an identity mismatch resets the sequence. Additional references may change false acceptance rates. This is not spoof protection.
+
+Calibration is stored at `~/.local/share/glance/angles.v1`, encrypted with a fresh nonce and bound to the original enrollment. To revert, stop Glance, remove only `angles.v1` and start Glance again. Remove this file too if deliberately forgetting your original enrollment.
+
 ## Service controls
 
 - Logs: `journalctl --user -u glance -f`
@@ -47,7 +55,7 @@ The installer extracts Ubuntu's OpenCV libraries locally, downloads YuNet and SF
 
 ## Storage and recovery
 
-Enrollment averages six consistent normalized SFace vectors, then verifies a head turn. Only a 128-float template encrypted with XChaCha20-Poly1305 is saved (`~/.local/share/glance/face.v1`, mode 0600). The random 256-bit key is stored separately through Secret Service in GNOME Keyring (`org.glance.Ubuntu`, account `face-v1`). Camera images are processed in memory. Apps running as your user may have access to unlocked keyring items. Keep the keyring password protected.
+Enrollment averages six consistent normalized SFace vectors at least 200 ms apart, then verifies a head turn. The original 128-float template encrypted with XChaCha20-Poly1305 is saved (`~/.local/share/glance/face.v1`, mode 0600). The random 256-bit key is stored separately through Secret Service in GNOME Keyring (`org.glance.Ubuntu`, account `face-v1`). Camera images are processed in memory. Apps running as your user may have access to unlocked keyring items. Keep the keyring password protected.
 
 Missing keys, invalid templates and mismatches never authorize unlock. If the keyring is locked, unlock it and restart the service. To deliberately forget your enrollment, stop the service, remove only that template and the matching Glance entry in Passwords and Keys, then run `glance enroll` and restart the service. Do not remove the whole keyring.
 

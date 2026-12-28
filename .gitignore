@@ -2,6 +2,8 @@
 target/
 models/
 face.v1
+angles.v1
+angles.tmp-*
 face.tmp-*
 .env
 *.key
