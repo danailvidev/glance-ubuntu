@@ -11,6 +11,7 @@ Unlock your GNOME desktop with a webcam and a slight head turn. Glance runs loca
 
 - Tested on Ubuntu 26.04 LTS (x86-64), GNOME on Wayland, with systemd and GNOME Keyring.
 - A V4L2 color webcam that supports MJPEG at 640 × 480 and 30 fps.
+- GUI build dependencies: `libcairo2-dev`, `pkg-config` and the SDL2 runtime (`libsdl2-2.0-0`).
 - Recent stable Rust and Cargo, a C++ compiler, libclang 21, Git, curl, `apt-get` and `dpkg-deb`. The build scripts use Ubuntu-specific package names and library paths.
 
 ## Install
@@ -37,6 +38,12 @@ The installer extracts Ubuntu's OpenCV libraries locally, downloads YuNet and SF
 2. `glance doctor` verifies the installed template; `glance check` tests your face and motion without unlocking. Use the full path if `~/.local/bin` is not on PATH.
 3. Lock with Super+L, wait three seconds without input, then tap Space. Look straight and turn slightly as the camera activates. Any input after two seconds idle can trigger a scan. Try covering the lens first: the desktop should stay locked. If recognition fails, use your password.
 4. Log out and back in normally. Check `systemctl --user status glance` and `glance doctor`; repeat the lock test without re-enrolling.
+
+## Guided camera setup
+
+After enrollment, open **Glance** from Ubuntu’s app menu or run `glance ui`. Click **Open camera** for a mirrored preview. The circle follows your face. Amber means detected but not matched; green means the current frame matches. Adjust lighting and position before starting. The preview closes after 60 seconds. Each verification or pose stage has a 30-second limit. A verification sequence must still finish within six seconds. Look straight, then turn slightly when prompted. Follow the three pose prompts and final check, then click **Save calibration**. Esc cancels before saving. No camera frames are written to disk.
+
+Use `glance check-ui` for a visual check without saving or unlocking. Both windows require an unlocked desktop and an existing enrollment. The background service and terminal commands still work without opening a window.
 
 ## Improve matching during head turns
 

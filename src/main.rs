@@ -28,9 +28,9 @@ fn main() -> Result<()> {
     ensure!(
         matches!(
             mode,
-            "enroll" | "calibrate" | "check" | "doctor" | "watch" | "run"
+            "ui" | "check-ui" | "enroll" | "calibrate" | "check" | "doctor" | "watch" | "run"
         ),
-        "usage: glance enroll|calibrate|check|doctor|watch|run"
+        "usage: glance ui|check-ui|enroll|calibrate|check|doctor|watch|run"
     );
     let home = std::env::var_os("HOME").context("no home")?;
     let dir = Path::new(&home).join(".local/share/glance");
@@ -38,6 +38,22 @@ fn main() -> Result<()> {
     let entry = keyring::Entry::new("org.glance.Ubuntu", "face-v1")?;
     let desktop = Desktop::new()?;
     let mut engine = vision::Engine::new()?;
+    if matches!(mode, "ui" | "check-ui") {
+        ensure!(!desktop.locked()?);
+        let anchor = vault::restore(&path, &entry)?;
+        let existing = vault::angles(&path, &entry, &anchor)?;
+        return vision::ui::run(
+            &mut engine,
+            &desktop,
+            &anchor,
+            existing.as_deref(),
+            mode == "check-ui",
+            |poses| {
+                ensure!(!desktop.locked()?);
+                vault::save_angles(&path, &entry, &anchor, poses)
+            },
+        );
+    }
     if mode == "doctor" {
         desktop.locked()?;
         desktop.idle()?;

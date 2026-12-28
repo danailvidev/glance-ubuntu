@@ -13,3 +13,5 @@ zeroize="1"
 rscam={version="0.5",features=["no_wrapper"]}
 jpeg-decoder={version="0.3",default-features=false}
 opencv={version="0.95",default-features=false,features=["clang-runtime","objdetect","imgproc","dnn"]}
+sdl2="0.38"
+cairo-rs={version="0.21",default-features=false,features=["png"]}

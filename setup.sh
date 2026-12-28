@@ -28,6 +28,7 @@ install -m 600 "$lib"/libopencv_*.so.410 "$lib"/openblas-pthread/libopenblas.so.
 install -m 600 models/face_detection_yunet_2023mar.onnx models/face_recognition_sface_2021dec.onnx "$base/models/"
 install -m 700 target/release/glance "$base/glance"
 install -m 700 launcher "$HOME/.local/bin/glance"
+bash install-desktop.sh
 "$HOME/.local/bin/glance" doctor
 install -m 600 glance.service "$HOME/.config/systemd/user/glance.service"
 systemctl --user daemon-reload

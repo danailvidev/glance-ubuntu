@@ -1,3 +1,4 @@
+pub mod ui;
 use super::*;
 use opencv::{
     core::{Ptr, Size},
@@ -38,6 +39,9 @@ impl Engine {
         })
     }
     fn read(&mut self, jpg: &[u8]) -> Result<Option<(Face, f32)>> {
+        self.analyze(jpg, None)
+    }
+    fn analyze(&mut self, jpg: &[u8], mut preview: Option<&mut ui::Preview>) -> Result<Sample> {
         let mut decoder = jpeg_decoder::Decoder::new(jpg);
         decoder.set_max_decoding_buffer_size(16_000_000);
         let rgb = decoder.decode()?;
@@ -63,10 +67,21 @@ impl Engine {
         self.det.set_input_size(image.size()?)?;
         let mut faces = Mat::default();
         self.det.detect(&image, &mut faces)?;
+        if let Some(view) = preview.as_deref_mut() {
+            view.update(
+                image.data_bytes()?,
+                image.cols() as usize,
+                image.rows() as usize,
+            );
+            view.count = faces.rows();
+        }
         if faces.rows() != 1 {
             return Ok(None);
         }
         let p = faces.data_typed::<f32>()?;
+        if let Some(view) = preview {
+            view.track(p);
+        }
         let dx = p[6] - p[4];
         let dy = p[7] - p[5];
         let span = dx * dx + dy * dy;
