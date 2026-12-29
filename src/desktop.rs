@@ -45,64 +45,112 @@ impl Desktop {
             .with_proxy(DEST, &self.path, TIME)
             .get(IF, "LockedHint")?)
     }
-    pub fn idle(&self) -> Result<u64> {
-        let (ms,) = self
+    pub fn prompt(&self) -> Result<String> {
+        let (token,): (String,) = self
             .user
             .with_proxy(
-                "org.gnome.Mutter.IdleMonitor",
-                "/org/gnome/Mutter/IdleMonitor/Core",
-                TIME,
+                "org.gnome.Shell",
+                "/org/gnome/Shell/Glance",
+                Duration::from_millis(400),
             )
-            .method_call("org.gnome.Mutter.IdleMonitor", "GetIdletime", ())?;
-        Ok(ms)
+            .method_call("org.gnome.Shell.Glance", "GetPrompt", ())?;
+        Ok(token)
     }
-    pub fn finish(&self, matched: bool, start: i64, dry: bool) -> Result<()> {
-        if allow(matched, self.locked()?, vision::now() - start, dry) {
+    pub fn still_shown(&self, token: &str) -> bool {
+        self.hint().unwrap_or(false)
+            && self
+                .prompt()
+                .is_ok_and(|current| same_prompt(token, &current))
+    }
+    pub fn finish(&self, token: &str, start: i64, dry: bool) -> Result<bool> {
+        if ready_to_unlock(
+            || self.locked(),
+            || self.still_shown(token),
+            || vision::now() - start,
+            dry,
+        )? {
             let (): () =
                 self.sys
                     .with_proxy(DEST, &self.path, TIME)
                     .method_call(IF, "Unlock", ())?;
+            return Ok(true);
         }
-        Ok(())
+        Ok(false)
     }
+}
+fn ready_to_unlock(
+    locked: impl FnOnce() -> Result<bool>,
+    shown: impl FnOnce() -> bool,
+    elapsed: impl FnOnce() -> i64,
+    dry: bool,
+) -> Result<bool> {
+    let session_locked = locked()?;
+    Ok(allow(shown(), session_locked, elapsed(), dry))
 }
 fn allow(matched: bool, locked: bool, elapsed: i64, dry: bool) -> bool {
     matched && locked && (0..6500).contains(&elapsed) && !dry
 }
 #[derive(Default)]
-pub struct Gate(bool);
+pub struct Gate(String);
+fn same_prompt(expected: &str, actual: &str) -> bool {
+    !expected.is_empty() && expected == actual
+}
 impl Gate {
-    pub fn trigger(&mut self, locked: bool, idle: u64) -> bool {
-        let fire = self.0 && locked && idle < 900;
-        self.0 = locked && idle >= 2000;
-        fire
+    pub fn trigger(&mut self, locked: bool, prompt: &str) -> bool {
+        if !locked || prompt.is_empty() || self.0 == prompt {
+            return false;
+        }
+        self.0 = prompt.to_owned();
+        true
     }
 }
 #[cfg(test)]
 mod tests {
     use super::*;
     #[test]
-    fn gate() {
+    fn only_a_new_prompt_can_trigger() {
         let mut g = Gate::default();
-        for (locked, idle, expected) in [
-            (false, 0, false),
-            (true, 0, false),
-            (true, 2000, false),
-            (true, 10, true),
-            (true, 20, false),
-            (true, 2100, false),
-            (false, 0, false),
-            (true, 1, false),
-        ] {
-            assert_eq!(g.trigger(locked, idle), expected)
-        }
+        assert!(!g.trigger(false, "first"));
+        assert!(!g.trigger(true, ""));
+        assert!(g.trigger(true, "first"));
+        assert!(!g.trigger(true, "first"));
+        assert!(!g.trigger(true, ""));
+        assert!(g.trigger(true, "second"));
+        assert!(g.trigger(true, "third"));
+        assert!(!same_prompt("", ""));
+        assert!(!same_prompt("first", "second"));
+        assert!(same_prompt("first", "first"));
     }
     #[test]
     #[ignore]
     fn local_desktop() -> Result<()> {
         let d = Desktop::new()?;
         assert!(!d.locked()?);
-        d.idle()?;
+        assert!(d.prompt()?.is_empty());
+        Ok(())
+    }
+    #[test]
+    fn dismissal_during_session_validation_blocks_unlock() -> Result<()> {
+        let prompt = std::cell::Cell::new("first");
+        assert!(!ready_to_unlock(
+            || {
+                prompt.set("");
+                Ok(true)
+            },
+            || same_prompt("first", prompt.get()),
+            || 100,
+            false,
+        )?);
+        let age = std::cell::Cell::new(6400);
+        assert!(!ready_to_unlock(
+            || Ok(true),
+            || {
+                age.set(6500);
+                true
+            },
+            || age.get(),
+            false,
+        )?);
         Ok(())
     }
     #[test]

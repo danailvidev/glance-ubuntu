@@ -9,7 +9,7 @@ Unlock your GNOME desktop with a webcam and a slight head turn. Glance runs loca
 
 ## Requirements
 
-- Tested on Ubuntu 26.04 LTS (x86-64), GNOME on Wayland, with systemd and GNOME Keyring.
+- Ubuntu 26.04 LTS (x86-64), GNOME Shell 50 on Wayland, user extensions enabled, GJS, systemd and GNOME Keyring. The unlock prompt integration uses GNOME 50 internal UI properties; other Shell versions are not supported.
 - A V4L2 color webcam that supports MJPEG at 640 × 480 and 30 fps.
 - GUI build dependencies: `libcairo2-dev`, `pkg-config` and the SDL2 runtime (`libsdl2-2.0-0`).
 - Recent stable Rust and Cargo, a C++ compiler, libclang 21, Git, curl, `apt-get` and `dpkg-deb`. The build scripts use Ubuntu-specific package names and library paths.
@@ -30,13 +30,13 @@ Run the installer from an unlocked GNOME terminal as your regular user, without 
 bash setup.sh
 ```
 
-The installer extracts Ubuntu's OpenCV libraries locally, downloads YuNet and SFace from [OpenCV Zoo](https://github.com/opencv/opencv_zoo), verifies their SHA-256 checksums, and builds and tests Glance. It installs the app under `~/.local` and enables the `glance.service` user unit. Run the same script again after updating the source or camera path.
+The installer extracts Ubuntu's OpenCV libraries locally, downloads YuNet and SFace from [OpenCV Zoo](https://github.com/opencv/opencv_zoo), verifies their SHA-256 checksums, and builds and tests Glance. It installs the app under `~/.local`, enables the Glance Unlock Prompt extension and enables the `glance.service` user unit. **Log out and sign back in once** after installing or updating the extension. Until the extension is loaded, the service stays idle. `glance doctor` should report `GNOME prompt bridge connected`. Run the same script again after updating the source or camera path.
 
 ## First use
 
 1. Run `~/.local/bin/glance enroll` in an unlocked terminal, alone. Press Enter, look straight, then turn slightly when prompted. Enrollment refuses to replace an existing template. Until enrollment completes, the service waits without starting the camera.
 2. `glance doctor` verifies the installed template; `glance check` tests your face and motion without unlocking. Use the full path if `~/.local/bin` is not on PATH.
-3. Lock with Super+L, wait three seconds without input, then tap Space. Look straight and turn slightly as the camera activates. Any input after two seconds idle can trigger a scan. Try covering the lens first: the desktop should stay locked. If recognition fails, use your password.
+3. Cover the camera and lock with Super+L. The camera should stay off on black or clock screens. Wake the screen and reveal the password form. As soon as that form appears, one scan starts without a typed character or idle delay. With the lens covered the desktop should stay locked. Press Escape to dismiss the form and cancel the scan. Reveal it again with the lens uncovered, look straight, then turn slightly. Use your password if needed.
 4. Log out and back in normally. Check `systemctl --user status glance` and `glance doctor`; repeat the lock test without re-enrolling.
 
 ## Guided camera setup
@@ -53,7 +53,12 @@ Run `glance calibrate` from an unlocked terminal after enrollment. It first veri
 
 Calibration is stored at `~/.local/share/glance/angles.v1`, encrypted with a fresh nonce and bound to the original enrollment. To revert, stop Glance, remove only `angles.v1` and start Glance again. Remove this file too if deliberately forgetting your original enrollment.
 
-## Service controls
+## Unlock prompt and service controls
+
+The extension reports an opaque ID for each visible GNOME session unlock prompt over the session bus. It never reads input or password text. The service checks the prompt while scanning and again before requesting unlock. No bridge or no visible prompt means no background scan. Transient camera setup errors get up to two retries within the scan window. For a fresh attempt, dismiss and reopen the prompt. Login after reboot stays password-only; this does not change GDM or PAM.
+
+- Check the extension: `gnome-extensions info glance-prompt@glance-ubuntu.local`. To pause the bridge, disable it in Extensions. Only one `run` or `watch` process can run per user.
+- Test the bridge without the camera: `bash tests/bridge.sh`.
 
 - Logs: `journalctl --user -u glance -f`
 - Pause: `systemctl --user stop glance`; to remain off after login use `systemctl --user disable --now glance`.

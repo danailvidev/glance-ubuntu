@@ -294,15 +294,58 @@ impl Report {
     }
 }
 pub const DEVICE: &str = "/dev/v4l/by-path/pci-0000:00:14.0-usb-0:3:1.0-video-index0";
+fn open_for_prompt<T>(
+    mut open: impl FnMut() -> Result<T>,
+    shown: impl Fn() -> bool,
+    in_time: impl Fn() -> bool,
+    mut wait: impl FnMut(),
+) -> Result<T> {
+    let mut retries = 2;
+    loop {
+        ensure!(in_time(), "camera setup timed out");
+        ensure!(shown(), "unlock prompt closed or unavailable");
+        ensure!(in_time(), "camera setup timed out");
+        let error = match open() {
+            Ok(cam) => return Ok(cam),
+            Err(e) => e,
+        };
+        let errno = match error.downcast_ref::<rscam::Error>() {
+            Some(rscam::Error::Io(e)) => e.raw_os_error(),
+            _ => error
+                .downcast_ref::<std::io::Error>()
+                .and_then(|e| e.raw_os_error()),
+        };
+        if retries == 0
+            || !in_time()
+            || !matches!(
+                errno,
+                Some(
+                    libc::EBUSY
+                        | libc::EAGAIN
+                        | libc::EIO
+                        | libc::ENODEV
+                        | libc::ENOENT
+                        | libc::EINTR
+                )
+            )
+        {
+            return Err(error);
+        }
+        eprintln!("Transient camera failure: {error:#}; retrying");
+        retries -= 1;
+        wait();
+    }
+}
 fn camera(path: &str) -> Result<rscam::Camera> {
-    let mut c = rscam::new(path)?;
+    let mut c = rscam::new(path).context("camera open failed")?;
     c.start(&rscam::Config {
         interval: (1, 30),
         resolution: (640, 480),
         format: b"MJPG",
         nbuffers: 2,
         ..Default::default()
-    })?;
+    })
+    .context("camera stream start failed")?;
     Ok(c)
 }
 pub fn now() -> i64 {
@@ -392,7 +435,7 @@ impl Engine {
         Ok(guide.poses)
     }
     pub fn capture(&mut self, reference: Option<&Face>) -> Result<Face> {
-        self.capture_inner(reference, None, false)
+        self.capture_inner(reference, None, false, None)
     }
     pub fn verify(
         &mut self,
@@ -400,7 +443,16 @@ impl Engine {
         angles: Option<&Angles>,
         interactive: bool,
     ) -> Result<()> {
-        self.capture_inner(Some(reference), angles, interactive)
+        self.capture_inner(Some(reference), angles, interactive, None)
+            .map(|_| ())
+    }
+    pub fn verify_prompt(
+        &mut self,
+        reference: &Face,
+        angles: Option<&Angles>,
+        shown: &dyn Fn() -> bool,
+    ) -> Result<()> {
+        self.capture_inner(Some(reference), angles, false, Some(shown))
             .map(|_| ())
     }
     fn capture_inner(
@@ -408,6 +460,7 @@ impl Engine {
         reference: Option<&Face>,
         angles: Option<&Angles>,
         interactive: bool,
+        prompt: Option<&dyn Fn() -> bool>,
     ) -> Result<Face> {
         let mut report = Report::default();
         let start = now();
@@ -416,10 +469,30 @@ impl Engine {
         let end = now() + if reference.is_some() { 6000 } else { 12000 };
         // A wedged V4L2 driver must not leave the service armed with stale frames.
         let _alarm = Alarm::arm(16);
-        let cam = camera(DEVICE)?;
+        let cam = match prompt {
+            Some(shown) => open_for_prompt(
+                || camera(DEVICE),
+                shown,
+                || now() < end,
+                || sleep(Duration::from_millis(180)),
+            )?,
+            None => camera(DEVICE)?,
+        };
+        let background = prompt.is_some();
+        if background {
+            println!("Camera stream started in {} ms", now() - start);
+        }
+        let mut first = true;
         while now() < end {
-            let frame = cam.capture()?;
-            let sample = self.read(&frame)?;
+            if let Some(shown) = prompt {
+                ensure!(shown(), "unlock prompt closed or unavailable");
+            }
+            let frame = cam.capture().context("camera frame capture failed")?;
+            if background && first {
+                println!("First camera frame in {} ms", now() - start);
+                first = false;
+            }
+            let sample = self.read(&frame).context("frame processing failed")?;
             if now() >= end {
                 break;
             }
@@ -456,6 +529,83 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn camera_deadline_during_prompt_read_or_backoff_blocks_open() {
+        for expire_during_read in [true, false] {
+            let clock = std::cell::Cell::new(5999);
+            let mut opens = 0;
+            let result: Result<()> = open_for_prompt(
+                || {
+                    opens += 1;
+                    Err(std::io::Error::from_raw_os_error(libc::EBUSY).into())
+                },
+                || {
+                    if expire_during_read {
+                        clock.set(6000);
+                    }
+                    true
+                },
+                || clock.get() < 6000,
+                || clock.set(6001),
+            );
+            assert!(result.is_err());
+            assert_eq!(opens, if expire_during_read { 0 } else { 1 });
+        }
+    }
+    #[test]
+    fn camera_retry_is_bounded_and_cancelable() {
+        let mut calls = 0;
+        let busy = || anyhow::Error::from(std::io::Error::from_raw_os_error(libc::EBUSY));
+        let result: Result<()> = open_for_prompt(
+            || {
+                calls += 1;
+                Err(busy())
+            },
+            || true,
+            || true,
+            || {},
+        );
+        assert!(result.is_err());
+        assert_eq!(calls, 3);
+        let mut attempts = 0;
+        let result = open_for_prompt(
+            || {
+                attempts += 1;
+                if attempts == 1 {
+                    Err(busy())
+                } else {
+                    Ok(42)
+                }
+            },
+            || true,
+            || true,
+            || {},
+        );
+        assert_eq!(result.unwrap(), 42);
+        let shown = std::cell::Cell::new(true);
+        let result: Result<()> = open_for_prompt(
+            || {
+                calls += 1;
+                Err(busy())
+            },
+            || shown.get(),
+            || true,
+            || shown.set(false),
+        );
+        assert!(result.is_err());
+        assert_eq!(calls, 4);
+        assert!(open_for_prompt(|| Ok(()), || false, || true, || {}).is_err());
+    }
+    #[test]
+    fn non_camera_identifies_stream_stage() {
+        let err = camera("/dev/null").err().unwrap();
+        assert_eq!(err.to_string(), "camera stream start failed");
+    }
+    #[test]
+    fn missing_device_identifies_open_stage() {
+        let err = camera("/dev/null/not-a-camera").err().unwrap();
+        assert_eq!(err.to_string(), "camera open failed");
+    }
     #[test]
     fn guide_collects_both_directions_in_either_order() {
         let mut a = [0.; 128];

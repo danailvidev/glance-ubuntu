@@ -1,0 +1,7 @@
+{
+  "uuid": "glance-prompt@glance-ubuntu.local",
+  "name": "Glance Unlock Prompt",
+  "description": "Expose only the existing GNOME session unlock prompt state to Glance.",
+  "shell-version": ["50"],
+  "session-modes": ["user", "unlock-dialog"]
+}
