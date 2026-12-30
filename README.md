@@ -1,11 +1,31 @@
-# Glance for Ubuntu
+<h1 align="center">
+  <img src="docs/glance-ubuntu.png" width="100%" alt="Glance for Ubuntu — Look straight. Turn slightly. Unlock. The calibration screen shows a blurred camera preview and a ring tracking the current pose." />
+</h1>
 
-Unlock your GNOME desktop with a webcam and a slight head turn. Glance runs locally in Rust, starts after you sign in, and remembers your enrollment across sessions. It never stores or types your Ubuntu password, changes PAM, or replaces the first login after boot.
+<p align="center">
+  <a href="#install"><strong>Install</strong></a> ·
+  <a href="#guided-camera-setup">Camera setup</a> ·
+  <a href="#under-the-hood">Under the hood</a> ·
+  <a href="#development">Contribute</a>
+</p>
 
-[Jonathan Zhou (@jonnyoo)](https://github.com/jonnyoo) created the original [Glance for macOS](https://github.com/jonnyoo/glance), which inspired this independent Ubuntu implementation.
+**Face unlock for your GNOME desktop, using an ordinary webcam.** Reveal the password prompt, look at the camera and turn your head slightly. Glance runs the match on your computer. Press <kbd>Esc</kbd> to cancel, or use your password as usual.
+
+Inspired by [Glance for macOS](https://github.com/jonnyoo/glance), created by [Jonathan Zhou (@jonnyoo)](https://github.com/jonnyoo). This Ubuntu implementation is independent.
 
 > [!WARNING]
 > This is an experimental convenience feature. A head turn is not reliable proof of liveness. A moving photo, video replay, lookalike or injected camera feed could unlock your desktop. Keep face unlock disabled on sensitive devices.
+
+## Under the hood
+
+| Component | How it works |
+| :--- | :--- |
+| [GNOME Shell extension](extension/prompt.js) | Detects when the unlock form is visible. The background camera stays off on the black screen and the clock. |
+| [Rust + OpenCV](src/vision.rs) | YuNet detects a face. SFace checks the match across three straight frames and three turned frames. |
+| [Encrypted enrollment](src/vault.rs) | Glance saves an encrypted face template, not photos. GNOME Keyring holds the key separately. |
+| [Session checks](src/desktop.rs) | Glance checks the active local session and the same prompt again before requesting an unlock. It never reads your password or changes PAM. |
+
+**First login after reboot still requires your password.** Glance starts after you sign in and only unlocks an existing session.
 
 ## Requirements
 
@@ -73,4 +93,14 @@ Missing keys, invalid templates and mismatches never authorize unlock. If the ke
 
 ## Development
 
-`bash build.sh test --release` runs offline unit tests. For the integration suite use `SAMPLES=/path/to/fixtures bash build.sh test --release -- --include-ignored` from an unlocked desktop. Provide `glance-a.jpg` and `glance-b.jpg` of one person and `glance-c.jpg` of another. The suite uses a temporary test credential and verifies recovery in a child process. It never requests a desktop unlock.
+Want to help test another webcam? [Open an issue](https://github.com/danailvidev/glance-ubuntu/issues/new) with the webcam model, Ubuntu and GNOME versions, and whether the LED came on when the password form appeared. Leave out face images, enrollment files, serial numbers and unredacted logs.
+
+To work on the unlock flow, start with the [prompt visibility tests](tests/prompt.js) and the [Rust session checks](src/desktop.rs). After provisioning the build dependencies, run:
+
+```bash
+bash tests/bridge.sh
+bash build.sh fmt --check
+bash build.sh test --locked --release
+```
+
+For the integration suite use `SAMPLES=/path/to/fixtures bash build.sh test --release -- --include-ignored` from an unlocked desktop. Provide `glance-a.jpg` and `glance-b.jpg` of one person and `glance-c.jpg` of another. The suite uses a temporary test credential and verifies recovery in a child process. It never requests a desktop unlock.
